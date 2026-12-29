@@ -1,0 +1,49 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        go: ['1.26', '1.27']
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ matrix.go }}
+          cache: false
+      - name: first run only, resolve the Gin module
+        working-directory: ginipwho
+        run: |
+          go mod tidy
+          echo '----- go.mod'; cat go.mod
+          echo '----- go.sum'; cat go.sum
+      - name: gofmt
+        run: |
+          gofmt -d .
+          test -z "$(gofmt -l .)"
+        continue-on-error: true
+      # A real app against a stand-in API. No API key, no calls to ipwho.org.
+      - run: go vet ./... && go test -race ./...
+      - name: Gin 1.12
+        working-directory: ginipwho
+        run: go vet ./... && go test -race ./...
+      - name: Gin 1.13
+        working-directory: ginipwho
+        run: go get github.com/gin-gonic/gin@v1.13.0 && go test -race ./...
+  install:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: '1.26'
+          cache: false
+      # Builds scratch programs that use the modules the way a project would.
+      - run: scripts/check-install.sh
