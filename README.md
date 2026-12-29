@@ -121,6 +121,8 @@ With `net/http`, the same names are in `ipwho`, each returns a wrapper for a han
 
 Rules go after the lookup. A rule that runs without it refuses the request with a 500 and logs why. `BlockCountries` and `AllowCountries` return an error for a list that can't be right; `Must` panics on it at start-up. A custom response that sends nothing gets the default refusal. A refusal is marked `Cache-Control: private, no-store`. If a CDN or page cache answers without running your app, your rules don't run, so don't let it cache the pages you guard.
 
+**What a rule does not cover.** It covers the handlers it wraps, or the Gin routes and groups it is added to. Anything that answers before it runs (authentication or other middleware added earlier) and any route registered outside it is not covered.
+
 A rule checks the request before your handler runs. A refused WebSocket or streaming request gets the ordinary refusal and is never upgraded or started; a connection that is already open is not checked again.
 
 ## When there is no answer
@@ -145,14 +147,14 @@ Failures are printed with `log.Print`. Set `OnError` to send them elsewhere. You
 
 ### Gin
 
-The middleware looks up [`c.ClientIP()`](https://pkg.go.dev/github.com/gin-gonic/gin#Context.ClientIP), which follows Gin's own settings. **Gin trusts every proxy until you say otherwise**, which would let a visitor choose their own address with an `X-Forwarded-For` header. While it does, this middleware ignores forwarded headers, uses the connection's address, and says so once through `OnError`. Say which proxies are yours:
+The middleware looks up [`c.ClientIP()`](https://pkg.go.dev/github.com/gin-gonic/gin#Context.ClientIP), which follows Gin's own settings. **Gin trusts every proxy until you say otherwise**, which would let a visitor choose their own address with an `X-Forwarded-For` header. While it does, this middleware ignores forwarded headers, uses the connection's address, and says so once through `OnError`; behind a proxy that means you get no country, or the proxy's country. Say which proxies are yours:
 
 ```go
 r.SetTrustedProxies([]string{"10.0.0.0/8"}) // your load balancer's addresses
 r.SetTrustedProxies(nil)                     // no proxy
 ```
 
-Too few, and every visitor looks like your proxy, so no country is known (or your proxy's country is). Too many, and a visitor can choose their own address and get past your rules. Where your host puts the address in its own header, set Gin's `TrustedPlatform`:
+Leave one of yours out, and every visitor looks like that proxy: you get no country, or the proxy's country, with no error for the latter. Trust too many, and a visitor can choose their own address and get past your rules. Where your host puts the address in its own header, set Gin's `TrustedPlatform`:
 
 ```go
 r.TrustedPlatform = gin.PlatformCloudflare // only if Cloudflare is in front and the app can't be reached another way
@@ -168,7 +170,7 @@ Gin does not read an address with a port (`203.0.113.7:5555`) in `X-Forwarded-Fo
 client, err := ipwho.New(ipwho.Config{TrustedProxies: 1})
 ```
 
-The visitor's address is counted that far from the right of `X-Forwarded-For`. Too low, and every visitor looks like your proxy, so no country is known. Too high, and a visitor can choose their own address and get past your rules. With no proxy, leave it at 0. On a host that puts the address in its own header, set `ClientIP`:
+The visitor's address is counted that far from the right of `X-Forwarded-For`. Too low, and every visitor looks like your proxy: you get no country, or the proxy's country, with no error for the latter. Too high, and a visitor can choose their own address and get past your rules. With no proxy, leave it at 0. On a host that puts the address in its own header, set `ClientIP`:
 
 ```go
 ipwho.Config{ClientIP: func(r *http.Request) string { return r.Header.Get("CF-Connecting-IP") }} // only if Cloudflare is in front
@@ -197,6 +199,10 @@ Each new visitor address uses one lookup (IPv6 addresses in the same /64 share o
 | `Transport` | `http.DefaultTransport` | For tests or an outbound proxy. |
 
 Make one client (or one `ginipwho.New`) and share it: each has its own cache. `client.Lookup(ip)` looks up one address outside a request.
+
+## Your tests
+
+A key is needed to start, and any value will do in tests: requests from `httptest` come from private or documentation addresses, which are never sent. Their country is unknown, so a rule with `BlockUnknown()` refuses them.
 
 ## Privacy
 
