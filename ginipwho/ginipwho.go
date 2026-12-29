@@ -13,7 +13,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -74,7 +73,7 @@ func New(engine *gin.Engine, cfg Config) (gin.HandlerFunc, error) {
 		}
 		defer func() { _ = recover() }()
 		onError(ipwho.NewLookupError("gin_trusts_all_proxies", 0,
-			"Gin trusts every proxy (its default), so forwarded headers are ignored and the connection's address is used. "+
+			"Gin trusts every proxy (its default), so forwarded headers are ignored and the connection's address is used (a unix socket has none). "+
 				"Call SetTrustedProxies with your proxies' addresses, or SetTrustedProxies(nil) if you have none."))
 	}
 
@@ -101,25 +100,30 @@ func New(engine *gin.Engine, cfg Config) (gin.HandlerFunc, error) {
 	}, nil
 }
 
-// An address nobody's proxy has (documentation ranges), and one to claim.
+// Addresses nobody's proxy has (documentation ranges): two to connect from, one
+// a visitor claims, and one a proxy adds after the claim.
 var strangers = []string{"203.0.113.1:1", "[2001:db8::1]:1"}
 
-const claimed = "192.0.2.77"
+const (
+	claimed  = "192.0.2.77"
+	appended = "198.51.100.9"
+)
 
-// trustsAnyPeer reports whether Gin would take a forwarded header's word from
-// anyone at all. Gin does not say, so it is asked with a made-up request.
+// trustsAnyPeer reports whether Gin would believe what a visitor wrote in a
+// forwarded header. Gin does not say, so it is asked with a made-up request: a
+// claim with one more address after it, as a proxy would send it on. Gin takes
+// the claim only if it trusts every address in the chain.
+//
+// A unix socket is probed too. Gin trusts whoever connects to it, but that is
+// usually a proxy which passes on what the visitor wrote.
 func trustsAnyPeer(engine *gin.Engine, c *gin.Context) bool {
-	// Gin always trusts a unix socket, which only this machine can reach.
-	if local, ok := c.Request.Context().Value(http.LocalAddrContextKey).(net.Addr); ok && strings.HasPrefix(local.Network(), "unix") {
-		return false
-	}
 	for _, stranger := range strangers {
 		request := c.Request.Clone(c.Request.Context())
 		request.RemoteAddr = stranger
 		for _, header := range engine.RemoteIPHeaders {
 			// TrustedPlatform is your own explicit choice, so it is left alone.
 			if !strings.EqualFold(header, engine.TrustedPlatform) {
-				request.Header.Set(header, claimed)
+				request.Header.Set(header, claimed+", "+appended)
 			}
 		}
 		probe := c.Copy()

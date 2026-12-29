@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -215,18 +216,92 @@ func TestGinsTrustedPlatformIsUsed(t *testing.T) {
 	}
 }
 
-func TestAUnixSocketIsTrustedAsGinTrustsIt(t *testing.T) {
-	r := newApp(t)
+// overUnix sends a request through a real unix socket, as nginx would.
+func overUnix(t *testing.T, r *gin.Engine, headers ...string) ipwho.Info {
+	t.Helper()
+	socket := filepath.Join(t.TempDir(), "s")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &http.Server{Handler: r}
+	go func() { _ = server.Serve(listener) }()
+	defer server.Close()
+	client := &http.Client{Transport: &http.Transport{
+		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
+		},
+	}}
+	req, err := http.NewRequest(http.MethodGet, "http://app/", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i+1 < len(headers); i += 2 {
+		req.Header.Add(headers[i], headers[i+1])
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	var info ipwho.Info
+	if err := json.NewDecoder(res.Body).Decode(&info); err != nil {
+		t.Fatalf("status %d: %v", res.StatusCode, err)
+	}
+	return info
+}
+
+// Gin trusts whoever connects to a unix socket, and by default every address in
+// the chain too, so it would take what the visitor wrote on the left.
+func TestAUnixSocketDoesNotLetAVisitorPickTheirAddress(t *testing.T) {
+	seen := &errorCodes{}
+	r := newApp(t, func(_ *gin.Engine, c *ginipwho.Config) { c.OnError = seen.add })
 	r.GET("/", show)
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
-	local := &net.UnixAddr{Name: "/run/app.sock", Net: "unix"}
-	req = req.WithContext(context.WithValue(req.Context(), http.LocalAddrContextKey, local))
-	req.RemoteAddr = "@"
-	req.Header.Set("X-Forwarded-For", "91.0.0.1")
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, req)
-	if !strings.Contains(w.Body.String(), `"ip":"91.0.0.1"`) {
-		t.Fatal(w.Body)
+	for _, headers := range [][]string{
+		{"X-Forwarded-For", "8.8.4.4, 91.0.0.1"},
+		{"X-Forwarded-For", "8.8.4.4"},
+		{"X-Real-IP", "8.8.4.4"},
+		nil,
+	} {
+		if info := overUnix(t, r, headers...); info.IP != "" || info.Error != ipwho.CodeNoPublicIP {
+			t.Errorf("%v: %+v", headers, info)
+		}
+	}
+	if seen.String() != "gin_trusts_all_proxies no_public_ip" {
+		t.Errorf("reported %q", seen)
+	}
+}
+
+func TestBehindAProxyOnAUnixSocket(t *testing.T) {
+	seen := &errorCodes{}
+	r := newApp(t, trust(), func(_ *gin.Engine, c *ginipwho.Config) { c.OnError = seen.add })
+	r.GET("/", show)
+	if info := overUnix(t, r, "X-Forwarded-For", "8.8.4.4, 91.0.0.1"); info.IP != "91.0.0.1" {
+		t.Errorf("%+v", info)
+	}
+	if seen.String() != "" {
+		t.Errorf("reported %q", seen)
+	}
+}
+
+// FullPath is empty when no route matches, so a skip by path reads the URL.
+func TestSkipByPathCoversAPathWithNoRoute(t *testing.T) {
+	api := &fakeAPI{}
+	var fullPath []string
+	r := newApp(t, using(api), trust(), func(_ *gin.Engine, c *ginipwho.Config) {
+		c.Skip = func(c *gin.Context) bool {
+			fullPath = append(fullPath, c.FullPath())
+			return c.Request.URL.Path == "/favicon.ico"
+		}
+	})
+	if w := german(r, "/favicon.ico"); w.Code != 404 || len(api.calls) != 0 {
+		t.Fatal(w.Code, api.calls)
+	}
+	if german(r, "/nothing-here"); len(api.calls) != 1 {
+		t.Fatal(api.calls)
+	}
+	if strings.Join(fullPath, "") != "" {
+		t.Fatalf("FullPath was %q", fullPath)
 	}
 }
 

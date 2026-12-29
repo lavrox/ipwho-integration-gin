@@ -31,7 +31,8 @@ func main() {
 	}
 
 	lookup, err := ginipwho.New(r, ginipwho.Config{
-		Skip: func(c *gin.Context) bool { return c.FullPath() == "/favicon.ico" },
+		// The URL's path: c.FullPath() is empty for a path with no route, as this one is.
+		Skip: func(c *gin.Context) bool { return c.Request.URL.Path == "/favicon.ico" },
 	})
 	if err != nil {
 		log.Fatal(err)

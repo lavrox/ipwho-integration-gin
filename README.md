@@ -147,12 +147,14 @@ Failures are printed with `log.Print`. Set `OnError` to send them elsewhere. You
 
 ### Gin
 
-The middleware looks up [`c.ClientIP()`](https://pkg.go.dev/github.com/gin-gonic/gin#Context.ClientIP), which follows Gin's own settings. **Gin trusts every proxy until you say otherwise**, which would let a visitor choose their own address with an `X-Forwarded-For` header. While it does, this middleware ignores forwarded headers, uses the connection's address, and says so once through `OnError`; behind a proxy that means you get no country, or the proxy's country. Say which proxies are yours:
+The middleware looks up [`c.ClientIP()`](https://pkg.go.dev/github.com/gin-gonic/gin#Context.ClientIP), which follows Gin's own settings. **Gin trusts every proxy until you say otherwise**, which would let a visitor choose their own address with an `X-Forwarded-For` header. While it does, this middleware ignores forwarded headers, uses the connection's address, and says so once through `OnError`; behind a proxy that means you get no country, or the proxy's country. A unix socket has no address, so there you get no country. Say which proxies are yours:
 
 ```go
 r.SetTrustedProxies([]string{"10.0.0.0/8"}) // your load balancer's addresses
 r.SetTrustedProxies(nil)                     // no proxy
 ```
+
+**On a unix socket** (nginx in front of `RunUnix`, for example), Gin trusts whoever connects, without it being in the list. If that one proxy is the only one, call `r.SetTrustedProxies(nil)` and Gin takes the last address in `X-Forwarded-For`, the one your proxy added; with a CDN in front of it, list the CDN's ranges. Your proxy must write that header.
 
 Leave one of yours out, and every visitor looks like that proxy: you get no country, or the proxy's country, with no error for the latter. Trust too many, and a visitor can choose their own address and get past your rules. Where your host puts the address in its own header, set Gin's `TrustedPlatform`:
 
@@ -166,7 +168,7 @@ From a trusted proxy, Gin reads `X-Forwarded-For` first, then `X-Real-IP`. If yo
 r.RemoteIPHeaders = []string{"X-Real-IP"} // only if your proxy sets it on every request
 ```
 
-Gin does not read an address with a port (`203.0.113.7:5555`) in `X-Forwarded-For`; if your proxy writes one, set `ClientIP`.
+Gin does not read an address with a port (`203.0.113.7:5555`) in `X-Forwarded-For`, and goes on to `X-Real-IP`, which a visitor can send if your proxy does not set it. If your proxy writes ports, set `ClientIP`.
 
 ### net/http
 
@@ -200,7 +202,7 @@ Each new visitor address uses one lookup (IPv6 addresses in the same /64 share o
 | `MaxEntries` | 10,000 | Most addresses kept in memory. |
 | `TrustedProxies` | 0 | `net/http` only. Gin uses `SetTrustedProxies`. |
 | `ClientIP` | the rules above | Where the visitor's address comes from. It takes a `*http.Request`, or a `*gin.Context` with Gin. |
-| `Skip` | none | Return true to make no lookup. Country rules then treat the country as unknown. Compare `r.URL.Path` or `c.FullPath()`. |
+| `Skip` | none | Return true to make no lookup. Country rules then treat the country as unknown. Compare `r.URL.Path`, or `c.Request.URL.Path` with Gin: `c.FullPath()` is empty for a path with no route. |
 | `OnError` | `log.Print` | Receives a `*ipwho.LookupError` with `Code` and `Status`. |
 | `Transport` | `http.DefaultTransport` | For tests or an outbound proxy. |
 
