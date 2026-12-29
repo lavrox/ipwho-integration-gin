@@ -698,15 +698,15 @@ func TestARouteRuleHoldsForEverySpellingOfThePath(t *testing.T) {
 func TestSetupMistakesFailAtStart(t *testing.T) {
 	t.Setenv("IPWHO_API_KEY", "")
 	for name, cfg := range map[string]ipwho.Config{
-		"no key":             {},
-		"blank key":          {APIKey: "  "},
-		"key with a break":   {APIKey: "a\nb"},
-		"negative Timeout":   {APIKey: "k", Timeout: -time.Second},
-		"Timeout in no unit": {APIKey: "k", Timeout: 1500},
+		"no key":              {},
+		"blank key":           {APIKey: "  "},
+		"key with a break":    {APIKey: "a\nb"},
+		"negative Timeout":    {APIKey: "k", Timeout: -time.Second},
+		"Timeout in no unit":  {APIKey: "k", Timeout: 1500},
 		"CacheTTL in no unit": {APIKey: "k", CacheTTL: 86400},
-		"negative entries":   {APIKey: "k", MaxEntries: -1},
-		"negative proxies":   {APIKey: "k", TrustedProxies: -1},
-		"both address ways":  {APIKey: "k", TrustedProxies: 1, ClientIP: func(*http.Request) string { return "" }},
+		"negative entries":    {APIKey: "k", MaxEntries: -1},
+		"negative proxies":    {APIKey: "k", TrustedProxies: -1},
+		"both address ways":   {APIKey: "k", TrustedProxies: 1, ClientIP: func(*http.Request) string { return "" }},
 	} {
 		if _, err := ipwho.New(cfg); err == nil {
 			t.Errorf("%s: no error", name)

@@ -18,22 +18,15 @@ jobs:
         with:
           go-version: ${{ matrix.go }}
           cache: false
-      - name: first run only, resolve the Gin module
-        working-directory: ginipwho
-        run: |
-          go mod tidy
-          echo '----- go.mod'; cat go.mod
-          echo '----- go.sum'; cat go.sum
       - name: gofmt
         run: |
           gofmt -d .
           test -z "$(gofmt -l .)"
-        continue-on-error: true
       # A real app against a stand-in API. No API key, no calls to ipwho.org.
       - run: go vet ./... && go test -race ./...
       - name: Gin 1.12
         working-directory: ginipwho
-        run: go vet ./... && go test -race ./...
+        run: go mod tidy -diff && go vet ./... && go test -race ./...
       - name: Gin 1.13
         working-directory: ginipwho
         run: go get github.com/gin-gonic/gin@v1.13.0 && go test -race ./...
