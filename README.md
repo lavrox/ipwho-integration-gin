@@ -160,6 +160,12 @@ Leave one of yours out, and every visitor looks like that proxy: you get no coun
 r.TrustedPlatform = gin.PlatformCloudflare // only if Cloudflare is in front and the app can't be reached another way
 ```
 
+From a trusted proxy, Gin reads `X-Forwarded-For` first, then `X-Real-IP`. If your proxy writes only `X-Real-IP` and passes a visitor's `X-Forwarded-For` through, the visitor can choose their address, so name the header your proxy writes:
+
+```go
+r.RemoteIPHeaders = []string{"X-Real-IP"} // only if your proxy sets it on every request
+```
+
 Gin does not read an address with a port (`203.0.113.7:5555`) in `X-Forwarded-For`; if your proxy writes one, set `ClientIP`.
 
 ### net/http
